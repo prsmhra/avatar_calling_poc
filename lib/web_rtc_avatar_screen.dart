@@ -132,114 +132,114 @@ class web_rtc_avatar_screenState extends State<web_rtc_avatar_screen> {
       return null;
     }
   }
+String LOG_TAG = "[AVATAR_WEBRTC]";
 
-  Future<void> initWebRTC() async {
-    await _webrtcService.init();
+String _ts() {
+  final now = DateTime.now();
+  return '[${now.hour.toString().padLeft(2, '0')}:'
+         '${now.minute.toString().padLeft(2, '0')}:'
+         '${now.second.toString().padLeft(2, '0')}.'
+         '${now.millisecond.toString().padLeft(3, '0')}]';
+}
 
-    // Handle incoming avatar frames
-    _webrtcService.onAvatarFrameReceived = (frame) {
-      if (!mounted) return;
-      setState(() {
-        remoteAvatarFrame = frame;
-      });
-    };
+Future<void> initWebRTC() async {
+  await _webrtcService.init();
 
-    // Handle incoming translations
-    _webrtcService.onTranslationReceived = (translationMsg) async {
-      if (!mounted) return;
+  _webrtcService.onAvatarFrameReceived = (frame) {
+    if (!mounted) return;
+    setState(() {
+      remoteAvatarFrame = frame;
+    });
+  };
 
-      print('📥 Received: ${translationMsg.text} [${translationMsg.languageCode}]');
+  _webrtcService.onLocalTranslation = (translatedText) {
+    if (!mounted) return;
 
-      // Detect which language we received
-      String? detectedLang = await languageDetector.detectLanguage(translationMsg.text);
-      
-      String textToSpeak = translationMsg.text;
-      String speakLocale = translationMsg.languageCode;
+    setState(() {
+      receivedTranslatedText = translatedText;
+      detectedLanguage = "Live Remote";
+    });
+  };
 
-      // If it's in the other language, translate it back
-      if (detectedLang == secondaryLang.bcpCode.split('-').first) {
-        // Received secondary language, translate to primary
-        textToSpeak = await translator.translateBtoA(translationMsg.text);
-        speakLocale = primaryLang.bcpCode
-        print('🔄 Translated back: $textToSpeak');
-      } else if (detectedLang == primaryLang.bcpCode.split('-').first) {
-        // Received primary language, translate to secondary
-        textToSpeak = await translator.translateAtoB(translationMsg.text);
-        speakLocale = secondaryLang.bcpCode;
-        print('🔄 Translated: $textToSpeak');
-      }
+  _webrtcService.onTranslationReceived = (translationMsg) async {
+    if (!mounted) return;
 
-      setState(() {
-        receivedTranslatedText = textToSpeak;
-        detectedLanguage = detectedLang ?? 'Unknown';
-      });
+    print('${_ts()} $LOG_TAG 📥 Received: ${translationMsg.text} '
+        '[${translationMsg.languageCode}]');
 
-      // Speak in appropriate language
-      await audio.speak(textToSpeak, languageCode: speakLocale);
-    };
-  }
+    String detectedLang = translationMsg.languageCode;
+    String textToSpeak = translationMsg.text;
+    String speakLocale = detectedLang;
 
-  void startAutoTranslation() async {
-    if (_isListening) {
-      stopSpeaking();
-      return;
+    if (detectedLang == secondaryLang.bcpCode.split('-').first) {
+      textToSpeak = await translator.translateBtoA(translationMsg.text);
+      speakLocale = primaryLang.bcpCode;
+      print('${_ts()} $LOG_TAG 🔄 Translated back: $textToSpeak');
+    } else if (detectedLang == primaryLang.bcpCode.split('-').first) {
+      textToSpeak = await translator.translateAtoB(translationMsg.text);
+      speakLocale = secondaryLang.bcpCode;
+      print('${_ts()} $LOG_TAG 🔄 Translated: $textToSpeak');
     }
 
     setState(() {
-      _isListening = true;
+      receivedTranslatedText = textToSpeak;
+      detectedLanguage = detectedLang;
     });
 
-    // Listen with default device locale first
-    // We'll detect language from the text afterwards
-    audio.startListening(
-      (spokenText) async {
-        if (spokenText.trim().isEmpty) return;
+    await audio.speak(textToSpeak, languageCode: speakLocale);
+  };
+}
 
-        print('🎤 Heard: $spokenText');
+void startAutoTranslation() async {
+  print('${_ts()} $LOG_TAG ▶️ Starting auto-translation');
 
-        // Detect language from spoken text
-        String? detectedLang = await languageDetector.detectLanguage(spokenText);
-        
-        if (detectedLang == null) {
-          print('⚠️ Could not detect language, defaulting to primary');
-          detectedLang = primaryLang.bcpCode.split('-').first;
-        }
-
-        setState(() {
-          detectedLanguage = detectedLang!;
-        });
-
-        String translated;
-        String targetLocale;
-
-        // Translate based on detected language
-        if (detectedLang == primaryLang.bcpCode.split('-').first) {
-          // Speaking primary language → translate to secondary
-          translated = await translator.translateAtoB(spokenText);
-          targetLocale = secondaryLang.bcpCode;
-          print('🔄 English → Hindi: $translated');
-        } else if (detectedLang == secondaryLang.bcpCode.split('-').first) {
-          // Speaking secondary language → translate to primary
-          translated = await translator.translateBtoA(spokenText);
-          targetLocale = primaryLang.bcpCode;
-          print('🔄 Hindi → English: $translated');
-        } else {
-          // Unknown language, send as-is
-          translated = spokenText;
-          targetLocale = primaryLang.bcpCode;
-          print('⚠️ Unknown language, sending as-is');
-        }
-
-        // Send translated text
-        _webrtcService.sendTranslation(translated, targetLocale);
-
-        // Show what we sent
-        setState(() {
-          receivedTranslatedText = 'Sent ($detectedLang): $translated';
-        });
-      },
-    );
+  if (_isListening) {
+    stopSpeaking();
+    print('${_ts()} $LOG_TAG ⏹️ Stopped listening');
+    return;
   }
+
+  setState(() {
+    _isListening = true;
+  });
+
+  audio.startListening(
+    (spokenText) async {
+      print('${_ts()} $LOG_TAG 🎧 Heard callback triggered');
+
+      if (spokenText.trim().isEmpty) return;
+
+      print('${_ts()} $LOG_TAG 🎤 Heard: $spokenText');
+
+      String? detectedLang =
+          await languageDetector.detectLanguage(spokenText);
+
+      if (detectedLang == null) {
+        print('${_ts()} $LOG_TAG ⚠️ Language detect failed, defaulting');
+        detectedLang = primaryLang.bcpCode.split('-').first;
+      }
+
+
+      
+      print(
+        '${_ts()} $LOG_TAG 🌐 SENDING HEARD TEXT $spokenText',
+      );
+      _webrtcService.sendTranslation(spokenText, detectedLang);
+
+      print(
+        '${_ts()} $LOG_TAG 📤 SENT HEARD TEXT : "$spokenText" '
+        '[$detectedLang]',
+      );
+      setState(() {
+        detectedLanguage = detectedLang!;
+      });
+      setState(() {
+        receivedTranslatedText = 'Sent ($detectedLang): $spokenText';
+      });
+    },
+  );
+}
+
 
   void stopSpeaking() {
     audio.stopListening();
